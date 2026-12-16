@@ -99,3 +99,32 @@
 - Sprawdzenie danych: weryfikacja tokenu CSRF, formatu kodu resetu (64 znaki szesnastkowe), zgodności obu haseł oraz długości hasła (od 12 znaków do 72 bajtów).
 - Operacja na bazie: jedno zapytanie UPDATE na tabeli admin_accounts przez prepare() i execute() (użytkownik cms_auth). Przy zgodnym skrócie SHA-256 i ważnym terminie (reset_expires_at > UTC_TIMESTAMP()) zapisuje nowy hash hasła, zeruje pola resetu do NULL i zwiększa session_version o 1.
 - Wynik: jeśli zaktualizowano 1 wiersz, następuje przekierowanie 303 na stronę logowania; przy błędnym, zużytym lub wygasłym tokenie (albo słabym haśle) zwracany jest kod 400, a przy błędnym CSRF kod 403.
+
+## Zapytania SQL, użycie LIMIT i plan EXPLAIN
+
+### 1. Pobranie strony po aliasie (showpage.php)
+- Zapytanie: SELECT z warunkiem WHERE alias = :alias AND status = 1 LIMIT 1.
+- Oczekiwana liczba wierszy: 0 lub 1.
+- Co to zapewnia: kolumna alias ma klucz unikalny (uq_alias), więc porównanie przez równość może wskazać najwyżej jeden wiersz. Dodatkowo LIMIT 1 jawnie ogranicza wynik odczytu do jednego rekordu, a warunek status = 1 odfiltrowuje szkice.
+
+### 2. Lista stron w menu (includes/naglowek.php)
+- Zapytanie: SELECT z warunkiem WHERE status = 1 ORDER BY id.
+- Oczekiwana liczba wierszy: wszystkie opublikowane podstrony (0 lub więcej).
+- Co to zapewnia: brak LIMIT pozwala wyświetlić całe menu bez ucinania pozycji, warunek status = 1 ukrywa szkice, a ORDER BY id utrzymuje stałą kolejność linków.
+
+### 3. Zapis edycji podstrony po id (admin/admin.php)
+- Zapytanie: UPDATE page_list SET ... WHERE id = :id (analogicznie przy DELETE).
+- Oczekiwana liczba zmienionych wierszy: 0 lub 1.
+- Co to zapewnia: o wyborze rekordu przy zapisie decyduje warunek WHERE z porównaniem równości dla kolumny id, która jest kluczem głównym (PRIMARY KEY), więc w bazie istnieje maksymalnie jeden taki wiersz.
+
+### Plan wykonania (EXPLAIN)
+Dla zapytania odczytującego opublikowaną stronę po aliasie (EXPLAIN SELECT id, alias, page_title, page_content FROM page_list WHERE alias = 'glowna' AND status = 1 LIMIT 1):
+- Wartość w kolumnie key: uq_alias (type: const, rows: 1).
+- Wyjaśnienie: baza wybrała unikalny indeks uq_alias założony na kolumnie alias, dzięki czemu od razu odnalazła jeden konkretny wiersz bez przeglądania całej tabeli.
+
+## Struktura plików projektu
+
+- Widoki publiczne: index.php (główny widok sklepu i podstron), lab4.php (katalog produktów), includes/naglowek.php (menu i nagłówek), includes/produkty.php (dane katalogu), status.php (odpowiedź AJAX), css/style.css, js/main.js, js/lab3.js.
+- Dostęp do bazy danych: cfg.php (połączenie cms_reader do odczytu podstron), cfg_auth.php (połączenie cms_auth do kont i resetu hasła), admin/cfg_admin.php (połączenie admin do edycji CMS), showpage.php (pobieranie opublikowanych podstron z page_list) oraz szablony *.example.php i skrypty w folderze sql/.
+- Panel CMS i logowanie: admin/admin.php (logowanie, lista, dodawanie, edycja i usuwanie podstron), reset_hasla.php (obsługa linków resetujących i ustawianie nowego hasła).
+- Wysyłka poczty: contact.php (formularz kontaktowy, walidacja, wysyłka SMTP przez PHPMailer i generowanie linku resetu), cfg_mail.php (ustawienia lokalnego SMTP Mailpit i adres aplikacji).

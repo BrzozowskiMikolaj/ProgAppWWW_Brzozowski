@@ -6,3 +6,11 @@ vendor/autoload.php
 vendor/composer/
 vendor/ezyang/
 vendor/phpmailer/
+
+*.log
+*.sql.gz
+*backup*.sql
+*dump*.sql
+*.eml
+*.db
+mailpit/
