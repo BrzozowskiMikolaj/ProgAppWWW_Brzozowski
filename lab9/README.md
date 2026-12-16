@@ -1,4 +1,4 @@
-# Laboratorium 9 (v1.7)
+# Laboratorium 9 (v1.8)
 
 ## Uruchomienie projektu
 
@@ -12,9 +12,9 @@
    - `sql/seed.sql`
    - `sql/08_admin.sql`
 4. Utwórz w MySQL trzech użytkowników z osobnymi uprawnieniami:
-   - `cms_reader` - tylko `SELECT` na `moja_strona_lab8.page_list`
-   - `admin` - `SELECT, INSERT, UPDATE, DELETE` na `moja_strona_lab8.page_list`
-   - `cms_auth` - `SELECT, UPDATE` na `moja_strona_lab8.admin_accounts`
+   - `cms_reader` - tylko `SELECT` na `moja_strona_lab9.page_list`
+   - `admin` - `SELECT, INSERT, UPDATE, DELETE` na `moja_strona_lab9.page_list`
+   - `cms_auth` - `SELECT, UPDATE` na `moja_strona_lab9.admin_accounts`
 5. Dodaj lokalnie konto administratora w tabeli `admin_accounts` (np. login `admin`, email `admin@sm.test` i hasło zahashowane przez `password_hash` z `PASSWORD_DEFAULT`).
 6. Skopiuj pliki `*.example.php` jako zwykłe `.php` i uzupełnij w nich swoje dane:
    - `cfg.example.php` jako `cfg.php`
@@ -60,3 +60,11 @@
 - Oczekiwany wynik: W zalogowanym panelu otwórz własny adres edycji z id równym 0. Serwer odrzuca ten identyfikator kodem 400. Treści w bazie pozostają bez zmian
 - Wynik przed zmianami: Działa zgodnie z oczekiwaniami (zwrócono kod 400, baza bez zmian).
 - Wynik po zmianach: (do uzupełnienia)
+
+
+## Porządkowanie kodu (v1.8)
+
+- W zmienianych plikach (`contact.php`, `admin/admin.php`) zastosowano styl PHP-FIG: wcięcia na 4 spacje bez tabulatorów, jedna instrukcja w wierszu oraz klamra otwierająca `{` funkcji w nowym wierszu.
+- W `contact.php` wydzielono funkcję `WalidujDaneKontaktu()`, która sprawdza typy danych, format adresu e-mail i długości pól. Funkcja `WyslijMailKontakt()` korzysta z jej wyniku do wyświetlenia błędu (400) albo wysłania wiadomości przez SMTP.
+- Funkcja `SprawdzSesjeAdmina()` (sprawdzająca zalogowanie i `session_version`) była już wydzielona w Lab 8, dlatego zamiast niej w `admin/admin.php` usunięto powtórzenie w zapisie podstron — wydzielono funkcję `WalidujDanePodstrony()`, która wspólnie waliduje tytuł, status i oczyszcza treść przez HTMLPurifier dla akcji `zapisz_edycje` oraz `zapisz_dodanie`. Dzięki temu reguły walidacji i limit 60 000 bajtów są w jednym miejscu.
+- Dodano komentarze PHPDoc (`/** ... */`) z opisem parametrów, zwracanych wartości i skutków ubocznych dla kluczowych funkcji `WalidujDaneKontaktu()`, `WyslijMailKontakt()`, `PrzypomnijHaslo()`, `SprawdzSesjeAdmina()`, `WalidujDanePodstrony()` oraz `EdytujPodstrone()`.

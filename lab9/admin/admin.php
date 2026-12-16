@@ -1,11 +1,12 @@
 <?php
+
 $czyHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => '/',
     'secure' => $czyHttps,
     'httponly' => true,
-    'samesite' => 'Lax'
+    'samesite' => 'Lax',
 ]);
 session_start();
 
@@ -15,7 +16,15 @@ if (empty($_SESSION['csrf_admin']) || !is_string($_SESSION['csrf_admin'])) {
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
-function WyczyscStanLogowaniaPanelu(): void {
+/**
+ * Usuwa z sesji wyłącznie klucze związane z logowaniem do panelu CMS.
+ *
+ * Skutek uboczny: modyfikuje $_SESSION, nie naruszając danych katalogu (lab4.php).
+ *
+ * @return void
+ */
+function WyczyscStanLogowaniaPanelu(): void
+{
     unset(
         $_SESSION['admin_zalogowany'],
         $_SESSION['admin_id'],
@@ -23,10 +32,20 @@ function WyczyscStanLogowaniaPanelu(): void {
     );
 }
 
-function SprawdzSesjeAdmina(PDO $pdoAuth): bool {
+/**
+ * Sprawdza, czy administrator jest zalogowany i czy jego session_version zgadza się z bazą.
+ *
+ * Skutek uboczny: wykonuje zapytanie SELECT na tabeli admin_accounts; w razie niezgodności
+ * czyści stan logowania panelu w sesji.
+ *
+ * @param PDO $pdoAuth Połączenie PDO z uprawnieniem SELECT na admin_accounts.
+ * @return bool True, gdy sesja administratora jest aktywna i aktualna; inaczej false.
+ */
+function SprawdzSesjeAdmina(PDO $pdoAuth): bool
+{
     if (
-        empty($_SESSION['admin_zalogowany']) ||
-        !isset($_SESSION['admin_id'], $_SESSION['admin_session_version'])
+        empty($_SESSION['admin_zalogowany'])
+        || !isset($_SESSION['admin_id'], $_SESSION['admin_session_version'])
     ) {
         return false;
     }
@@ -42,7 +61,7 @@ function SprawdzSesjeAdmina(PDO $pdoAuth): bool {
     $stmt->execute([':id' => $adminId]);
     $konto = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if ($konto === false || (int)$konto['session_version'] !== (int)$sesjaWersja) {
+    if ($konto === false || (int) $konto['session_version'] !== (int) $sesjaWersja) {
         WyczyscStanLogowaniaPanelu();
         return false;
     }
@@ -50,7 +69,14 @@ function SprawdzSesjeAdmina(PDO $pdoAuth): bool {
     return true;
 }
 
-function OczyscHtml($html) {
+/**
+ * Oczyszcza kod HTML podstrony za pomocą HTMLPurifier (z dozwolonym iframe YouTube).
+ *
+ * @param string $html Surowa treść HTML z formularza CMS.
+ * @return string Oczyszczony i przycięty kod HTML.
+ */
+function OczyscHtml(string $html): string
+{
     $config = HTMLPurifier_Config::createDefault();
     $config->set('Core.Encoding', 'UTF-8');
     $config->set('Attr.EnableID', true);
@@ -62,12 +88,67 @@ function OczyscHtml($html) {
     return trim($purifier->purify($html));
 }
 
-function FormularzLogowania($blad = '') {
+/**
+ * Waliduje wspólne pola formularza podstrony (tytuł, treść HTML i status) oraz oczyszcza HTML.
+ *
+ * @param mixed $tytulRaw  Surowa wartość pola page_title z POST.
+ * @param mixed $trescRaw  Surowa wartość pola page_content z POST.
+ * @param mixed $statusRaw Surowa wartość pola status z POST (null lub '1').
+ * @return array{poprawne: bool, blad: string, dane: array{page_title: string, page_content: string, status: int}, tresc_oczyszczona: string}
+ */
+function WalidujDanePodstrony(mixed $tytulRaw, mixed $trescRaw, mixed $statusRaw): array
+{
+    $statusPoprawny = ($statusRaw === null || $statusRaw === '1');
+    $status = ($statusRaw === '1') ? 1 : 0;
+    $tytul = is_string($tytulRaw) ? trim($tytulRaw) : '';
+    $tresc = is_string($trescRaw) ? $trescRaw : '';
+
+    $wynik = [
+        'poprawne' => false,
+        'blad' => '',
+        'dane' => [
+            'page_title' => $tytul,
+            'page_content' => $tresc,
+            'status' => $status,
+        ],
+        'tresc_oczyszczona' => '',
+    ];
+
+    if (!is_string($tytulRaw) || !is_string($trescRaw) || !$statusPoprawny) {
+        $wynik['blad'] = 'Nieprawidłowe dane formularza (400).';
+        return $wynik;
+    }
+
+    if ($tytul === '' || mb_strlen($tytul, 'UTF-8') > 255) {
+        $wynik['blad'] = 'Tytuł musi mieć od 1 do 255 znaków.';
+        return $wynik;
+    }
+
+    $trescOczyszczona = OczyscHtml($tresc);
+    if ($trescOczyszczona === '' || strlen($trescOczyszczona) > 60000) {
+        $wynik['blad'] = 'Treść po oczyszczeniu musi być niepusta i mieścić się w 60 000 bajtów.';
+        return $wynik;
+    }
+
+    $wynik['poprawne'] = true;
+    $wynik['tresc_oczyszczona'] = $trescOczyszczona;
+    return $wynik;
+}
+
+/**
+ * Generuje kod HTML formularza logowania do panelu CMS.
+ *
+ * @param string $blad Opcjonalny komunikat błędu logowania.
+ * @return string Gotowy fragment HTML formularza.
+ */
+function FormularzLogowania(string $blad = ''): string
+{
     $token = htmlspecialchars($_SESSION['csrf_admin'], ENT_QUOTES, 'UTF-8');
     $html = '<h2>Logowanie do panelu CMS</h2>';
     if ($blad !== '') {
         $html .= '<p class="komunikat-blad">' . htmlspecialchars($blad, ENT_QUOTES, 'UTF-8') . '</p>';
     }
+
     $html .= '<form action="admin.php" method="POST" class="formularz-cms">';
     $html .= '<input type="hidden" name="akcja" value="zaloguj">';
     $html .= '<input type="hidden" name="csrf_admin" value="' . $token . '">';
@@ -78,12 +159,18 @@ function FormularzLogowania($blad = '') {
     $html .= '<button type="submit">Zaloguj</button>';
     $html .= '</form>';
     $html .= '<p class="akcje-cms"><a href="../reset_hasla.php">Nie pamiętam hasła</a></p>';
-    return $html;
 
     return $html;
 }
 
-function ListaPodstron($pdo) {
+/**
+ * Pobiera z bazy listę wszystkich podstron i zwraca tabelę HTML z akcjami.
+ *
+ * @param PDO $pdo Połączenie PDO z uprawnieniami do tabeli page_list.
+ * @return string Gotowy fragment HTML z tabelą podstron.
+ */
+function ListaPodstron(PDO $pdo): string
+{
     $stmt = $pdo->query('SELECT id, alias, page_title, status FROM page_list ORDER BY id');
 
     $html = '<h2>Lista podstron</h2>';
@@ -102,10 +189,10 @@ function ListaPodstron($pdo) {
     $html .= '</tr></thead><tbody>';
 
     while ($wiersz = $stmt->fetch(PDO::FETCH_ASSOC)) {
-        $id = (int)$wiersz['id'];
+        $id = (int) $wiersz['id'];
         $alias = htmlspecialchars($wiersz['alias'], ENT_QUOTES, 'UTF-8');
         $tytul = htmlspecialchars($wiersz['page_title'], ENT_QUOTES, 'UTF-8');
-        $statusTekst = ((int)$wiersz['status'] === 1) ? 'Opublikowana (1)' : 'Szkic (0)';
+        $statusTekst = ((int) $wiersz['status'] === 1) ? 'Opublikowana (1)' : 'Szkic (0)';
 
         $html .= '<tr>';
         $html .= '<td>' . $id . '</td>';
@@ -123,13 +210,22 @@ function ListaPodstron($pdo) {
     return $html;
 }
 
-function FormularzPodstrony($tryb, $dane, $blad = '') {
+/**
+ * Buduje formularz HTML dodawania lub edycji podstrony.
+ *
+ * @param string               $tryb Tryb pracy formularza ('edytuj' lub 'dodaj').
+ * @param array<string, mixed> $dane Dane do wypełnienia pól formularza.
+ * @param string               $blad Opcjonalny komunikat błędu walidacji.
+ * @return string Gotowy fragment HTML formularza.
+ */
+function FormularzPodstrony(string $tryb, array $dane, string $blad = ''): string
+{
     $czyEdycja = ($tryb === 'edytuj');
-    $id = isset($dane['id']) ? (int)$dane['id'] : 0;
+    $id = isset($dane['id']) ? (int) $dane['id'] : 0;
     $alias = htmlspecialchars($dane['alias'] ?? '', ENT_QUOTES, 'UTF-8');
     $tytul = htmlspecialchars($dane['page_title'] ?? '', ENT_QUOTES, 'UTF-8');
     $tresc = htmlspecialchars($dane['page_content'] ?? '', ENT_QUOTES, 'UTF-8');
-    $zaznaczony = ((int)($dane['status'] ?? 0) === 1) ? ' checked' : '';
+    $zaznaczony = ((int) ($dane['status'] ?? 0) === 1) ? ' checked' : '';
     $token = htmlspecialchars($_SESSION['csrf_admin'], ENT_QUOTES, 'UTF-8');
 
     $naglowek = $czyEdycja ? 'Edycja podstrony (ID: ' . $id . ')' : 'Nowa podstrona';
@@ -176,7 +272,19 @@ function FormularzPodstrony($tryb, $dane, $blad = '') {
     return $html;
 }
 
-function EdytujPodstrone($pdo, $id, $danePost = [], $blad = '') {
+/**
+ * Pobiera podstronę do edycji i zwraca formularz edycji albo komunikat błędu.
+ *
+ * Skutek uboczny: ustawia kod HTTP 400 (błędne ID) lub 404 (brak rekordu).
+ *
+ * @param PDO                  $pdo      Połączenie PDO do tabeli page_list.
+ * @param mixed                $id       Identyfikator podstrony z GET lub POST.
+ * @param array<string, mixed> $danePost Dane zachowane po nieudanej walidacji POST.
+ * @param string               $blad     Opcjonalny komunikat błędu.
+ * @return string Gotowy fragment HTML widoku edycji.
+ */
+function EdytujPodstrone(PDO $pdo, mixed $id, array $danePost = [], string $blad = ''): string
+{
     $id = filter_var($id, FILTER_VALIDATE_INT);
     if (!$id || $id < 1) {
         http_response_code(400);
@@ -201,18 +309,37 @@ function EdytujPodstrone($pdo, $id, $danePost = [], $blad = '') {
     return FormularzPodstrony('edytuj', $strona, $blad);
 }
 
-function DodajNowaPodstrone($danePost = [], $blad = '') {
+/**
+ * Zwraca formularz dodawania nowej podstrony.
+ *
+ * @param array<string, mixed> $danePost Dane zachowane po nieudanej walidacji POST.
+ * @param string               $blad     Opcjonalny komunikat błędu.
+ * @return string Gotowy fragment HTML formularza dodawania.
+ */
+function DodajNowaPodstrone(array $danePost = [], string $blad = ''): string
+{
     $dane = [
         'alias' => $danePost['alias'] ?? '',
         'page_title' => $danePost['page_title'] ?? '',
         'page_content' => $danePost['page_content'] ?? '',
-        'status' => $danePost['status'] ?? 0
+        'status' => $danePost['status'] ?? 0,
     ];
 
     return FormularzPodstrony('dodaj', $dane, $blad);
 }
 
-function UsunPodstrone($pdo, $id, $blad = '') {
+/**
+ * Wyświetla ekran potwierdzenia usunięcia podstrony albo komunikat błędu.
+ *
+ * Skutek uboczny: ustawia kod HTTP 400 (błędne ID) lub 404 (brak rekordu).
+ *
+ * @param PDO    $pdo  Połączenie PDO do tabeli page_list.
+ * @param mixed  $id   Identyfikator podstrony z GET lub POST.
+ * @param string $blad Opcjonalny komunikat błędu.
+ * @return string Gotowy fragment HTML ekranu potwierdzenia.
+ */
+function UsunPodstrone(PDO $pdo, mixed $id, string $blad = ''): string
+{
     $id = filter_var($id, FILTER_VALIDATE_INT);
     if (!$id || $id < 1) {
         http_response_code(400);
@@ -299,8 +426,8 @@ try {
                 if ($konto !== false && password_verify($hasloRaw, $konto['password_hash'])) {
                     session_regenerate_id(true);
                     $_SESSION['admin_zalogowany'] = true;
-                    $_SESSION['admin_id'] = (int)$konto['id'];
-                    $_SESSION['admin_session_version'] = (int)$konto['session_version'];
+                    $_SESSION['admin_id'] = (int) $konto['id'];
+                    $_SESSION['admin_session_version'] = (int) $konto['session_version'];
                     $_SESSION['csrf_admin'] = bin2hex(random_bytes(32));
                     header('Location: admin.php', true, 303);
                     exit;
@@ -318,105 +445,87 @@ try {
             exit;
         } elseif ($akcjaPost === 'zapisz_edycje') {
             $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
-            $tytulRaw = $_POST['page_title'] ?? null;
-            $trescRaw = $_POST['page_content'] ?? null;
-            $statusRaw = $_POST['status'] ?? null;
-            $statusPoprawny = ($statusRaw === null || $statusRaw === '1');
-            $status = ($statusRaw === '1') ? 1 : 0;
+            $walidacja = WalidujDanePodstrony(
+                $_POST['page_title'] ?? null,
+                $_POST['page_content'] ?? null,
+                $_POST['status'] ?? null
+            );
+            $daneFormularza = $walidacja['dane'];
 
-            $tytul = is_string($tytulRaw) ? trim($tytulRaw) : '';
-            $tresc = is_string($trescRaw) ? $trescRaw : '';
-            $daneFormularza = ['page_title' => $tytul, 'page_content' => $tresc, 'status' => $status];
-
-            if (!$id || $id < 1 || !is_string($tytulRaw) || !is_string($trescRaw) || !$statusPoprawny) {
+            if (!$id || $id < 1) {
                 http_response_code(400);
                 $bladFormularza = 'Nieprawidłowe dane formularza (400).';
-            } elseif ($tytul === '' || mb_strlen($tytul, 'UTF-8') > 255) {
+            } elseif (!$walidacja['poprawne']) {
                 http_response_code(400);
-                $bladFormularza = 'Tytuł musi mieć od 1 do 255 znaków.';
+                $bladFormularza = $walidacja['blad'];
             } else {
-                $trescOczyszczona = OczyscHtml($tresc);
-                if ($trescOczyszczona === '' || strlen($trescOczyszczona) > 60000) {
-                    http_response_code(400);
-                    $bladFormularza = 'Treść po oczyszczeniu musi być niepusta i mieścić się w 60 000 bajtów.';
+                $stmtSprawdz = $pdoAdmin->prepare('SELECT id, alias FROM page_list WHERE id = :id LIMIT 1');
+                $stmtSprawdz->execute([':id' => $id]);
+                $istniejaca = $stmtSprawdz->fetch(PDO::FETCH_ASSOC);
+
+                if ($istniejaca === false) {
+                    http_response_code(404);
+                    $bladFormularza = 'Wybrana podstrona nie istnieje (404).';
+                } elseif ($istniejaca['alias'] === 'glowna' && $daneFormularza['status'] === 0) {
+                    http_response_code(409);
+                    $bladFormularza = 'Strony glowna nie wolno wyłączać (409).';
                 } else {
-                    $stmtSprawdz = $pdoAdmin->prepare('SELECT id, alias FROM page_list WHERE id = :id LIMIT 1');
-                    $stmtSprawdz->execute([':id' => $id]);
-                    $istniejaca = $stmtSprawdz->fetch(PDO::FETCH_ASSOC);
+                    $stmtUpdate = $pdoAdmin->prepare(
+                        'UPDATE page_list SET page_title = :tytul, page_content = :tresc, status = :status WHERE id = :id'
+                    );
+                    $stmtUpdate->execute([
+                        ':tytul' => $daneFormularza['page_title'],
+                        ':tresc' => $walidacja['tresc_oczyszczona'],
+                        ':status' => $daneFormularza['status'],
+                        ':id' => $id,
+                    ]);
 
-                    if ($istniejaca === false) {
-                        http_response_code(404);
-                        $bladFormularza = 'Wybrana podstrona nie istnieje (404).';
-                    } elseif ($istniejaca['alias'] === 'glowna' && $status === 0) {
-                        http_response_code(409);
-                        $bladFormularza = 'Strony glowna nie wolno wyłączać (409).';
-                    } else {
-                        $stmtUpdate = $pdoAdmin->prepare(
-                            'UPDATE page_list SET page_title = :tytul, page_content = :tresc, status = :status WHERE id = :id'
-                        );
-                        $stmtUpdate->execute([
-                            ':tytul' => $tytul,
-                            ':tresc' => $trescOczyszczona,
-                            ':status' => $status,
-                            ':id' => $id
-                        ]);
-
-                        $_SESSION['komunikat_sukces'] = 'Zapisano zmiany w podstronie (ID: ' . $id . ').';
-                        header('Location: admin.php?akcja=lista', true, 303);
-                        exit;
-                    }
+                    $_SESSION['komunikat_sukces'] = 'Zapisano zmiany w podstronie (ID: ' . $id . ').';
+                    header('Location: admin.php?akcja=lista', true, 303);
+                    exit;
                 }
             }
         } elseif ($akcjaPost === 'zapisz_dodanie') {
             $aliasRaw = $_POST['alias'] ?? null;
-            $tytulRaw = $_POST['page_title'] ?? null;
-            $trescRaw = $_POST['page_content'] ?? null;
-            $statusRaw = $_POST['status'] ?? null;
-            $statusPoprawny = ($statusRaw === null || $statusRaw === '1');
-            $status = ($statusRaw === '1') ? 1 : 0;
-
             $alias = is_string($aliasRaw) ? trim($aliasRaw) : '';
-            $tytul = is_string($tytulRaw) ? trim($tytulRaw) : '';
-            $tresc = is_string($trescRaw) ? $trescRaw : '';
-            $daneFormularza = ['alias' => $alias, 'page_title' => $tytul, 'page_content' => $tresc, 'status' => $status];
+            $walidacja = WalidujDanePodstrony(
+                $_POST['page_title'] ?? null,
+                $_POST['page_content'] ?? null,
+                $_POST['status'] ?? null
+            );
+            $daneFormularza = array_merge(['alias' => $alias], $walidacja['dane']);
 
-            if (!is_string($aliasRaw) || !is_string($tytulRaw) || !is_string($trescRaw) || !$statusPoprawny) {
+            if (!is_string($aliasRaw)) {
                 http_response_code(400);
                 $bladFormularza = 'Nieprawidłowe dane formularza (400).';
             } elseif (!preg_match('/^[a-z0-9-]{1,20}$/', $alias)) {
                 http_response_code(400);
                 $bladFormularza = 'Alias musi mieć 1–20 znaków: małe litery a-z, cyfry lub łącznik (-).';
-            } elseif ($tytul === '' || mb_strlen($tytul, 'UTF-8') > 255) {
+            } elseif (!$walidacja['poprawne']) {
                 http_response_code(400);
-                $bladFormularza = 'Tytuł musi mieć od 1 do 255 znaków.';
+                $bladFormularza = $walidacja['blad'];
             } else {
-                $trescOczyszczona = OczyscHtml($tresc);
-                if ($trescOczyszczona === '' || strlen($trescOczyszczona) > 60000) {
-                    http_response_code(400);
-                    $bladFormularza = 'Treść po oczyszczeniu musi być niepusta i mieścić się w 60 000 bajtów.';
-                } else {
-                    try {
-                        $stmtInsert = $pdoAdmin->prepare(
-                            'INSERT INTO page_list (alias, page_title, page_content, status) VALUES (:alias, :tytul, :tresc, :status)'
-                        );
-                        $stmtInsert->execute([
-                            ':alias' => $alias,
-                            ':tytul' => $tytul,
-                            ':tresc' => $trescOczyszczona,
-                            ':status' => $status
-                        ]);
+                try {
+                    $stmtInsert = $pdoAdmin->prepare(
+                        'INSERT INTO page_list (alias, page_title, page_content, status) VALUES (:alias, :tytul, :tresc, :status)'
+                    );
+                    $stmtInsert->execute([
+                        ':alias' => $alias,
+                        ':tytul' => $daneFormularza['page_title'],
+                        ':tresc' => $walidacja['tresc_oczyszczona'],
+                        ':status' => $daneFormularza['status'],
+                    ]);
 
-                        $noweId = $pdoAdmin->lastInsertId();
-                        $_SESSION['komunikat_sukces'] = 'Dodano nową podstronę (ID: ' . $noweId . ').';
-                        header('Location: admin.php?akcja=lista', true, 303);
-                        exit;
-                    } catch (PDOException $e) {
-                        if ($e->getCode() === '23000') {
-                            http_response_code(409);
-                            $bladFormularza = 'Podstrona o podanym aliasie już istnieje (409).';
-                        } else {
-                            throw $e;
-                        }
+                    $noweId = $pdoAdmin->lastInsertId();
+                    $_SESSION['komunikat_sukces'] = 'Dodano nową podstronę (ID: ' . $noweId . ').';
+                    header('Location: admin.php?akcja=lista', true, 303);
+                    exit;
+                } catch (PDOException $e) {
+                    if ($e->getCode() === '23000') {
+                        http_response_code(409);
+                        $bladFormularza = 'Podstrona o podanym aliasie już istnieje (409).';
+                    } else {
+                        throw $e;
                     }
                 }
             }

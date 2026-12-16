@@ -1,11 +1,25 @@
 <?php
+
 require_once __DIR__ . '/vendor/autoload.php';
 require_once __DIR__ . '/cfg_mail.php';
 
-use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
+use PHPMailer\PHPMailer\PHPMailer;
 
-function WyslijWiadomoscSmtp(string $odbiorca, string $temat, string $tresc, ?string $replyTo = null): bool {
+/**
+ * Wysyła wiadomość tekstową przez lokalny serwer SMTP (PHPMailer).
+ *
+ * Skutek uboczny: nawiązuje połączenie SMTP i wysyła e-mail; w razie błędu
+ * zapisuje komunikat techniczny w logu serwera (error_log).
+ *
+ * @param string      $odbiorca Adres e-mail odbiorcy.
+ * @param string      $temat    Temat wiadomości.
+ * @param string      $tresc    Treść tekstowa wiadomości (UTF-8).
+ * @param string|null $replyTo  Opcjonalny adres do nagłówka Reply-To.
+ * @return bool True, gdy wiadomość została wysłana; false w razie błędu SMTP.
+ */
+function WyslijWiadomoscSmtp(string $odbiorca, string $temat, string $tresc, ?string $replyTo = null): bool
+{
     global $mailSmtpHost, $mailSmtpPort, $mailNadawca, $mailNazwaNadawcy;
 
     $mail = new PHPMailer(true);
@@ -13,7 +27,7 @@ function WyslijWiadomoscSmtp(string $odbiorca, string $temat, string $tresc, ?st
     try {
         $mail->isSMTP();
         $mail->Host = $mailSmtpHost;
-        $mail->Port = (int)$mailSmtpPort;
+        $mail->Port = (int) $mailSmtpPort;
         $mail->SMTPAuth = false;
         $mail->SMTPAutoTLS = false;
 
@@ -38,48 +52,43 @@ function WyslijWiadomoscSmtp(string $odbiorca, string $temat, string $tresc, ?st
     }
 }
 
-function PobierzTokenCsrfKontaktu(): string {
+/**
+ * Zwraca token CSRF dla formularza kontaktowego, generując go przy pierwszym wywołaniu.
+ *
+ * Skutek uboczny: zapisuje token w $_SESSION['csrf_kontakt'], jeśli jeszcze nie istnieje.
+ *
+ * @return string 64-znakowy token szesnastkowy.
+ */
+function PobierzTokenCsrfKontaktu(): string
+{
     if (empty($_SESSION['csrf_kontakt']) || !is_string($_SESSION['csrf_kontakt'])) {
         $_SESSION['csrf_kontakt'] = bin2hex(random_bytes(32));
     }
+
     return $_SESSION['csrf_kontakt'];
 }
 
-function WyslijMailKontakt(): array {
-    global $mailOdbiorcaKontaktu;
-
+/**
+ * Waliduje dane przesłane z formularza kontaktowego (typ, format e-mail i długości pól).
+ *
+ * @param mixed $emailRaw Surowa wartość pola e-mail z żądania POST.
+ * @param mixed $tematRaw Surowa wartość pola temat z żądania POST.
+ * @param mixed $trescRaw Surowa wartość pola treść z żądania POST.
+ * @return array{poprawne: bool, blad: string, dane: array{email: string, temat: string, tresc: string}}
+ */
+function WalidujDaneKontaktu(mixed $emailRaw, mixed $tematRaw, mixed $trescRaw): array
+{
     $wynik = [
+        'poprawne' => false,
         'blad' => '',
         'dane' => [
             'email' => '',
             'temat' => '',
-            'tresc' => ''
-        ]
+            'tresc' => '',
+        ],
     ];
 
-    $tokenPost = $_POST['csrf_kontakt'] ?? null;
-    $tokenSesji = $_SESSION['csrf_kontakt'] ?? '';
-    if (!is_string($tokenPost) || $tokenSesji === '' || !hash_equals($tokenSesji, $tokenPost)) {
-        http_response_code(403);
-        $wynik['blad'] = 'Brak lub nieprawidłowy token CSRF (403).';
-        return $wynik;
-    }
-
-    $teraz = time();
-    $ostatniaProba = isset($_SESSION['ostatni_kontakt']) ? (int)$_SESSION['ostatni_kontakt'] : 0;
-    if ($ostatniaProba > 0 && ($teraz - $ostatniaProba) < 30) {
-        http_response_code(429);
-        $pozostalo = 30 - ($teraz - $ostatniaProba);
-        $wynik['blad'] = 'Zbyt częste wysyłanie wiadomości. Spróbuj ponownie za ' . $pozostalo . ' s (429).';
-        return $wynik;
-    }
-
-    $emailRaw = $_POST['email'] ?? null;
-    $tematRaw = $_POST['temat'] ?? null;
-    $trescRaw = $_POST['tresc'] ?? null;
-
     if (!is_string($emailRaw) || !is_string($tematRaw) || !is_string($trescRaw)) {
-        http_response_code(400);
         $wynik['blad'] = 'Nieprawidłowy format danych formularza (400).';
         return $wynik;
     }
@@ -91,29 +100,86 @@ function WyslijMailKontakt(): array {
     $wynik['dane'] = [
         'email' => $email,
         'temat' => $temat,
-        'tresc' => $tresc
+        'tresc' => $tresc,
     ];
 
     $dlugoscTematu = mb_strlen($temat, 'UTF-8');
     $dlugoscTresci = mb_strlen($tresc, 'UTF-8');
 
     if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-        http_response_code(400);
         $wynik['blad'] = 'Podaj poprawny adres e-mail.';
         return $wynik;
     }
 
     if ($dlugoscTematu < 3 || $dlugoscTematu > 120) {
-        http_response_code(400);
         $wynik['blad'] = 'Temat musi mieć od 3 do 120 znaków.';
         return $wynik;
     }
 
     if ($dlugoscTresci < 10 || $dlugoscTresci > 2000) {
-        http_response_code(400);
         $wynik['blad'] = 'Treść wiadomości musi mieć od 10 do 2000 znaków.';
         return $wynik;
     }
+
+    $wynik['poprawne'] = true;
+    return $wynik;
+}
+
+/**
+ * Obsługuje wysłanie formularza kontaktowego (CSRF, limit czasu, walidacja i SMTP).
+ *
+ * Skutek uboczny: ustawia kod odpowiedzi HTTP (400, 403, 429 lub 503), wysyła wiadomość
+ * przez SMTP, zapisuje czas próby i komunikat w sesji oraz wykonuje przekierowanie 303 (PRG).
+ *
+ * @return array{blad: string, dane: array{email: string, temat: string, tresc: string}}
+ */
+function WyslijMailKontakt(): array
+{
+    global $mailOdbiorcaKontaktu;
+
+    $wynik = [
+        'blad' => '',
+        'dane' => [
+            'email' => '',
+            'temat' => '',
+            'tresc' => '',
+        ],
+    ];
+
+    $tokenPost = $_POST['csrf_kontakt'] ?? null;
+    $tokenSesji = $_SESSION['csrf_kontakt'] ?? '';
+    if (!is_string($tokenPost) || $tokenSesji === '' || !hash_equals($tokenSesji, $tokenPost)) {
+        http_response_code(403);
+        $wynik['blad'] = 'Brak lub nieprawidłowy token CSRF (403).';
+        return $wynik;
+    }
+
+    $teraz = time();
+    $ostatniaProba = isset($_SESSION['ostatni_kontakt']) ? (int) $_SESSION['ostatni_kontakt'] : 0;
+    if ($ostatniaProba > 0 && ($teraz - $ostatniaProba) < 30) {
+        http_response_code(429);
+        $pozostalo = 30 - ($teraz - $ostatniaProba);
+        $wynik['blad'] = 'Zbyt częste wysyłanie wiadomości. Spróbuj ponownie za ' . $pozostalo . ' s (429).';
+        return $wynik;
+    }
+
+    $walidacja = WalidujDaneKontaktu(
+        $_POST['email'] ?? null,
+        $_POST['temat'] ?? null,
+        $_POST['tresc'] ?? null
+    );
+
+    $wynik['dane'] = $walidacja['dane'];
+
+    if (!$walidacja['poprawne']) {
+        http_response_code(400);
+        $wynik['blad'] = $walidacja['blad'];
+        return $wynik;
+    }
+
+    $email = $walidacja['dane']['email'];
+    $temat = $walidacja['dane']['temat'];
+    $tresc = $walidacja['dane']['tresc'];
 
     $stalyTematNaglowka = 'Wiadomość z formularza kontaktowego';
     $pelnaTresc = "Nadawca (Reply-To): {$email}\n"
@@ -134,7 +200,16 @@ function WyslijMailKontakt(): array {
     exit;
 }
 
-function PokazKontakt(array $stan = []): string {
+/**
+ * Generuje kod HTML formularza kontaktowego wraz z komunikatami i zachowanymi polami.
+ *
+ * Skutek uboczny: odczytuje i usuwa jednorazowy komunikat $_SESSION['kontakt_sukces'].
+ *
+ * @param array{blad?: string, dane?: array{email?: string, temat?: string, tresc?: string}} $stan
+ * @return string Gotowy fragment HTML formularza.
+ */
+function PokazKontakt(array $stan = []): string
+{
     $token = htmlspecialchars(PobierzTokenCsrfKontaktu(), ENT_QUOTES, 'UTF-8');
     $blad = $stan['blad'] ?? '';
     $dane = $stan['dane'] ?? ['email' => '', 'temat' => '', 'tresc' => ''];
@@ -155,6 +230,7 @@ function PokazKontakt(array $stan = []): string {
     if ($sukces !== '') {
         $html .= '<p class="komunikat-sukces">' . htmlspecialchars($sukces, ENT_QUOTES, 'UTF-8') . '</p>';
     }
+
     if ($blad !== '') {
         $html .= '<p class="komunikat-blad">' . htmlspecialchars($blad, ENT_QUOTES, 'UTF-8') . '</p>';
     }
@@ -177,19 +253,40 @@ function PokazKontakt(array $stan = []): string {
 
     return $html;
 }
-function PobierzTokenCsrfResetu(): string {
+
+/**
+ * Zwraca token CSRF dla formularza resetu hasła, generując go przy pierwszym wywołaniu.
+ *
+ * Skutek uboczny: zapisuje token w $_SESSION['csrf_reset'], jeśli jeszcze nie istnieje.
+ *
+ * @return string 64-znakowy token szesnastkowy.
+ */
+function PobierzTokenCsrfResetu(): string
+{
     if (empty($_SESSION['csrf_reset']) || !is_string($_SESSION['csrf_reset'])) {
         $_SESSION['csrf_reset'] = bin2hex(random_bytes(32));
     }
+
     return $_SESSION['csrf_reset'];
 }
 
-function PrzypomnijHaslo(PDO $pdoAuth): array {
+/**
+ * Obsługuje prośbę o link do resetu hasła administratora.
+ *
+ * Skutek uboczny: zapisuje hash jednorazowego tokenu i czas wygaśnięcia w tabeli
+ * admin_accounts, wysyła wiadomość z linkiem przez SMTP, zapisuje komunikat i czas
+ * próby w sesji oraz przekierowuje kodem 303 (PRG).
+ *
+ * @param PDO $pdoAuth Połączenie PDO z uprawnieniami SELECT i UPDATE na admin_accounts.
+ * @return array{blad: string, email: string}
+ */
+function PrzypomnijHaslo(PDO $pdoAuth): array
+{
     global $appBaseUrl;
 
     $wynik = [
         'blad' => '',
-        'email' => ''
+        'email' => '',
     ];
 
     $tokenPost = $_POST['csrf_reset'] ?? null;
@@ -201,7 +298,7 @@ function PrzypomnijHaslo(PDO $pdoAuth): array {
     }
 
     $teraz = time();
-    $ostatniaProba = isset($_SESSION['ostatni_reset']) ? (int)$_SESSION['ostatni_reset'] : 0;
+    $ostatniaProba = isset($_SESSION['ostatni_reset']) ? (int) $_SESSION['ostatni_reset'] : 0;
     if ($ostatniaProba > 0 && ($teraz - $ostatniaProba) < 30) {
         http_response_code(429);
         $pozostalo = 30 - ($teraz - $ostatniaProba);
@@ -241,7 +338,7 @@ function PrzypomnijHaslo(PDO $pdoAuth): array {
         );
         $stmtUpdate->execute([
             ':hash' => $kodHash,
-            ':id' => (int)$konto['id']
+            ':id' => (int) $konto['id'],
         ]);
 
         $link = rtrim($appBaseUrl, '/') . '/reset_hasla.php?token=' . $kod;
@@ -253,7 +350,7 @@ function PrzypomnijHaslo(PDO $pdoAuth): array {
 
         $wyslano = WyslijWiadomoscSmtp($konto['email'], $temat, $tresc);
         if (!$wyslano) {
-            error_log('Nie udało się wysłać e-maila z linkiem resetu hasła dla konta ID: ' . (int)$konto['id']);
+            error_log('Nie udało się wysłać e-maila z linkiem resetu hasła dla konta ID: ' . (int) $konto['id']);
         }
     }
 
@@ -262,4 +359,3 @@ function PrzypomnijHaslo(PDO $pdoAuth): array {
     header('Location: reset_hasla.php', true, 303);
     exit;
 }
-
