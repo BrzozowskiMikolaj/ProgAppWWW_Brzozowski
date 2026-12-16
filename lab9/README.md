@@ -35,31 +35,36 @@
 - Kroki: Otwarto stronę główną, Filmy i sprawdzono ładowanie stylów oraz zapytania AJAX do `status.php`. Następnie otwarto nieistniejący alias (`index.php?idp=brak`) i przetestowano filtrowanie oraz zapis wyboru produktu w `lab4.php`.
 - Oczekiwany wynik: Strona główna, Filmy, style i AJAX do status.php działają. Nieznany alias daje 404. Katalog filtruje produkty i zapamiętuje wybór.
 - Wynik przed zmianami: Działa zgodnie z oczekiwaniami (nieznany alias zwrócił 404, wybór w katalogu został zapamiętany).
-- Wynik po zmianach: (do uzupełnienia)
+- Wynik po zmianach: Działa zgodnie z oczekiwaniami, brak różnic względem stanu wyjściowego.
 
 ### 2. Edycja i dostęp do CMS
 - Kroki: W panelu `admin/admin.php` zapisano podstronę jako szkic, sprawdzono menu publiczne, następnie opublikowano podstronę. Po wylogowaniu otwarto ponownie ten sam adres edycji.
 - Oczekiwany wynik: Zapisz treść szkicu. Strona pojawia się w menu dopiero po publikacji. Po wylogowaniu ten sam adres edycji nie pokazuje formularza.
 - Wynik przed zmianami: Działa zgodnie z oczekiwaniami.
-- Wynik po zmianach: (do uzupełnienia)
+- Wynik po zmianach: Działa zgodnie z oczekiwaniami, brak różnic względem stanu wyjściowego.
 
 ### 3. Kontakt i poczta
 - Kroki: Wysłano poprawne zgłoszenie na `index.php?idp=kontakt`, sprawdzono zakładkę Sieć i Mailpit, a potem odświeżono stronę. Następnie zatrzymano Mailpit, odczekano limit 30 s i wysłano formularz ponownie. Po teście ponownie uruchomiono Mailpit.
 - Oczekiwany wynik: Poprawne zgłoszenie daje 303 i jedną wiadomość w Mailpit. Odświeżenie nie ponawia wysyłki. Przy wyłączonym Mailpit po upływie limitu widzisz 503. Włącz pocztę po próbie.
 - Wynik przed zmianami: Działa zgodnie z oczekiwaniami (POST 303, 1 nowa wiadomość w Mailpit, przy wyłączonym Mailpit zwrócono 503).
-- Wynik po zmianach: (do uzupełnienia)
+- Wynik po zmianach: Działa zgodnie z oczekiwaniami, brak różnic względem stanu wyjściowego.
 
 ### 4. Reset hasła i sesja
 - Kroki: W pierwszym oknie przeglądarki zalogowano się do CMS i zapisano wybór produktu w `lab4.php`. W oknie prywatnym zresetowano hasło przez `reset_hasla.php`, sprawdzono ponowne użycie linku oraz logowanie nowym hasłem, a potem odświeżono pierwsze okno.
 - Oczekiwany wynik: Zaloguj się i zapisz wybór w katalogu w pierwszym profilu przeglądarki. W drugim zresetuj hasło. Użyty link daje 400, nowe hasło działa. W pierwszym profilu po odświeżeniu dostęp do panelu znika, wybór zostaje.
 - Wynik przed zmianami: Działa zgodnie z oczekiwaniami (użyty link zwrócił 400, stara sesja straciła dostęp do CMS, wybór w katalogu został).
-- Wynik po zmianach: (do uzupełnienia)
+- Wynik po zmianach: Działa zgodnie z oczekiwaniami, brak różnic względem stanu wyjściowego.
 
 ### 5. Błąd danych przy edycji
 - Kroki: W zalogowanym panelu otwarto ręcznie adres edycji z parametrem `id=0` i sprawdzono kod HTTP w zakładce Sieć oraz stan tabeli `page_list`.
 - Oczekiwany wynik: W zalogowanym panelu otwórz własny adres edycji z id równym 0. Serwer odrzuca ten identyfikator kodem 400. Treści w bazie pozostają bez zmian
 - Wynik przed zmianami: Działa zgodnie z oczekiwaniami (zwrócono kod 400, baza bez zmian).
-- Wynik po zmianach: (do uzupełnienia)
+- Wynik po zmianach: Działa zgodnie z oczekiwaniami, brak różnic względem stanu wyjściowego.
+
+### 6. Start z czystej kopii
+- Kroki: Sklonowano repozytorium do nowego katalogu, wykonano composer install, odtworzono pliki konfiguracyjne na podstawie *.example.php oraz zweryfikowano działanie bazy, konta administratora i serwera Mailpit zgodnie z README.
+- Oczekiwany wynik: W nowej kopii z Git wykonaj composer install. Odtwórz bazę, konto, konfiguracje i pocztę według README. Sklep, panel i wysyłka działają z tej kopii.
+- Wynik po zmianach: Działa zgodnie z oczekiwaniami — sklep, logowanie do panelu oraz wysyłka formularza do Mailpit uruchomiły się bez błędów.
 
 
 ## Porządkowanie kodu (v1.8)
