@@ -96,6 +96,10 @@ try {
             $blad = 'Nieznana akcja formularza (400).';
         }
     } elseif (isset($_GET['token'])) {
+        // Samo otwarcie linku metodą GET nie zużywa tokenu, ponieważ żądanie GET powinno być
+        // bezpieczne i idempotentne (skanery poczty, podglądy linków lub odświeżenie strony
+        // unieważniłyby link, zanim użytkownik zdążyłby wysłać formularz przez POST).
+
         $tokenGet = $_GET['token'];
         if (!is_string($tokenGet) || !preg_match('/^[0-9a-f]{64}$/', $tokenGet)) {
             http_response_code(400);

@@ -68,3 +68,34 @@
 - W `contact.php` wydzielono funkcję `WalidujDaneKontaktu()`, która sprawdza typy danych, format adresu e-mail i długości pól. Funkcja `WyslijMailKontakt()` korzysta z jej wyniku do wyświetlenia błędu (400) albo wysłania wiadomości przez SMTP.
 - Funkcja `SprawdzSesjeAdmina()` (sprawdzająca zalogowanie i `session_version`) była już wydzielona w Lab 8, dlatego zamiast niej w `admin/admin.php` usunięto powtórzenie w zapisie podstron — wydzielono funkcję `WalidujDanePodstrony()`, która wspólnie waliduje tytuł, status i oczyszcza treść przez HTMLPurifier dla akcji `zapisz_edycje` oraz `zapisz_dodanie`. Dzięki temu reguły walidacji i limit 60 000 bajtów są w jednym miejscu.
 - Dodano komentarze PHPDoc (`/** ... */`) z opisem parametrów, zwracanych wartości i skutków ubocznych dla kluczowych funkcji `WalidujDaneKontaktu()`, `WyslijMailKontakt()`, `PrzypomnijHaslo()`, `SprawdzSesjeAdmina()`, `WalidujDanePodstrony()` oraz `EdytujPodstrone()`.
+
+
+## Przepływ danych (cztery wybrane żądania)
+
+### 1. Odczyt podstrony
+- Metoda i adres: GET index.php?idp=alias (domyślnie glowna).
+- Pola wejściowe: parametr idp z tablicy GET.
+- Sprawdzenie danych: index.php sprawdza czy parametr jest tekstem, usuwa białe znaki i weryfikuje format aliasu (małe litery, cyfry, łącznik). Pliki PHP dołączane są wyłącznie ze stałych ścieżek, a alias wskazuje rekord w bazie.
+- Operacja na bazie: funkcja PokazPodstrone() z pliku showpage.php wykonuje zapytanie SELECT z prepare() i execute() na tabeli page_list dla danego aliasu i status = 1 (użytkownik cms_reader).
+- Wynik: przy znalezieniu strony serwer zwraca kod 200 (tytuł kodowany przez htmlspecialchars(), treść wcześniej oczyszczona przez HTMLPurifier); przy błędnym aliasie lub braku opublikowanej strony zwraca 404.
+
+### 2. Zapis edycji w CMS
+- Metoda i adres: POST admin/admin.php?akcja=edytuj&id=numer.
+- Pola wejściowe: akcja (zapisz_edycje), csrf_admin, id, page_title, page_content, status.
+- Sprawdzenie danych: najpierw SprawdzSesjeAdmina() sprawdza zalogowanie i zgodność session_version, potem weryfikowany jest token CSRF (hash_equals), poprawność id (liczba całkowita >= 1) oraz funkcja WalidujDanePodstrony() sprawdzająca tytuł (1-255 znaków), status i czyszcząca HTML przez OczyscHtml() (HTMLPurifier, limit 60 000 bajtów).
+- Operacja na bazie: zapytanie SELECT sprawdza czy rekord istnieje i czy nie wyłączamy strony glowna, a następnie UPDATE na page_list przez prepare() i execute() (użytkownik admin) zapisuje zmiany.
+- Wynik: po zapisie ustawiany jest komunikat w sesji i przekierowanie 303 na listę podstron; w razie błędu zwracany jest kod 403 (brak sesji lub CSRF), 400 (błędne dane), 404 (brak rekordu) albo 409 (próba wyłączenia strony glowna).
+
+### 3. Wysyłka formularza kontaktowego
+- Metoda i adres: POST index.php?idp=kontakt.
+- Pola wejściowe: csrf_kontakt, email, temat, tresc.
+- Sprawdzenie danych: WyslijMailKontakt() w contact.php weryfikuje token CSRF, limit 30 sekund w sesji oraz wywołuje WalidujDaneKontaktu() (sprawdzenie typów, poprawności adresu e-mail, długości tematu 3-120 i treści 10-2000).
+- Operacja na poczcie: WyslijWiadomoscSmtp() wysyła wiadomość przez PHPMailer na lokalny serwer SMTP (Mailpit). Adres nadawcy i odbiorcy pochodzi z cfg_mail.php, a e-mail klienta trafia wyłącznie do pola Reply-To.
+- Wynik: sukces zapisuje czas próby i komunikat w sesji oraz robi przekierowanie 303 (PRG); błąd zwraca 403 (CSRF), 429 (zbyt częsta wysyłka), 400 (błąd walidacji z zachowaniem pól) lub 503 (awaria poczty).
+
+### 4. Ustawienie nowego hasła
+- Metoda i adres: POST reset_hasla.php (po wcześniejszym otwarciu linku GET reset_hasla.php?token=kod).
+- Pola wejściowe: csrf_reset, token, haslo, haslo_powtorz.
+- Sprawdzenie danych: weryfikacja tokenu CSRF, formatu kodu resetu (64 znaki szesnastkowe), zgodności obu haseł oraz długości hasła (od 12 znaków do 72 bajtów).
+- Operacja na bazie: jedno zapytanie UPDATE na tabeli admin_accounts przez prepare() i execute() (użytkownik cms_auth). Przy zgodnym skrócie SHA-256 i ważnym terminie (reset_expires_at > UTC_TIMESTAMP()) zapisuje nowy hash hasła, zeruje pola resetu do NULL i zwiększa session_version o 1.
+- Wynik: jeśli zaktualizowano 1 wiersz, następuje przekierowanie 303 na stronę logowania; przy błędnym, zużytym lub wygasłym tokenie (albo słabym haśle) zwracany jest kod 400, a przy błędnym CSRF kod 403.
